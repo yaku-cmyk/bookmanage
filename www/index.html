@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>我的书架</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#9a5b2e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="书架">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+:root{--bg:#faf7f2;--card:#fff;--tx:#2b2620;--mu:#8a8176;--ac:#9a5b2e;--ac2:#f3e6d8;--ln:#e8e1d6;--rd:#c0392b;--gn:#2e7d4f;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1815;--card:#26221e;--tx:#efe8dd;--mu:#a1978a;--ac:#e0a574;--ac2:#3a2e24;--ln:#37312a;--rd:#ff7b6b;--gn:#6fcf97;color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--tx);font:16px/1.5 -apple-system,"PingFang SC","Noto Sans SC",sans-serif;padding:env(safe-area-inset-top,0px) 0 calc(70px + env(safe-area-inset-bottom,0px))}
+header,main{max-width:640px;margin:auto;padding:0 16px}header{padding-top:16px;padding-bottom:8px}
+h1{font-size:22px;margin:0}.sub{color:var(--mu);font-size:13px}
+input,textarea{width:100%;padding:11px 12px;border:1px solid var(--ln);border-radius:10px;background:var(--card);color:var(--tx);font:inherit;margin:4px 0 10px}
+label{font-size:13px;color:var(--mu)}
+button{font:inherit;border:0;border-radius:10px;padding:10px 14px;background:var(--ac);color:var(--bg);cursor:pointer}
+button.g{background:var(--ac2);color:var(--ac)}button.d{background:transparent;color:var(--rd)}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:12px 14px;margin:10px 0;display:flex;gap:12px}
+.card img{width:56px;height:80px;object-fit:cover;border-radius:6px;background:var(--ac2);flex:none}
+.cb{flex:1;min-width:0}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.row>.n{flex:none}
+.t{font-weight:600}.m{color:var(--mu);font-size:13px}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;margin-top:4px}
+.tag.out{border:1px solid var(--rd);color:var(--rd)}.tag.in{border:1px solid var(--gn);color:var(--gn)}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--ln);display:flex;padding-bottom:env(safe-area-inset-bottom,0px)}
+nav button{flex:1;background:none;color:var(--mu);border-radius:0;padding:12px 4px;font-size:13px}nav button.on{color:var(--ac);font-weight:600}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;justify-content:center;z-index:20}
+.ov.on{display:flex}.sheet{background:var(--bg);width:100%;max-width:640px;max-height:92%;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px))}
+#reader{width:100%;border-radius:12px;overflow:hidden;margin-bottom:8px}
+.toast{position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);left:50%;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:8px 16px;border-radius:99px;font-size:14px;z-index:30;display:none}
+.empty{text-align:center;color:var(--mu);padding:40px 0}
+</style>
+</head>
+<body>
+<header><h1>📚 我的书架</h1><div class="sub" id="stat"></div></header>
+<main id="main"></main>
+<nav><button data-t="shelf" class="on">书架</button><button data-t="loans">借出</button><button data-t="more">备份</button></nav>
+<div class="toast" id="toast"></div>
+<div class="ov" id="ov"><div class="sheet" id="sheet"></div></div>
+<script src="html5-qrcode.min.js"></script>
+<script>
+const KEY="lib.v1";let books=[],tab="shelf",q="",scanner=null,confirmId=null,cover="";
+try{books=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){books=[]}
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(books))}catch(e){toast("保存失败，请先备份")}};
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+function toast(t){const e=$("#toast");e.textContent=t;e.style.display="block";clearTimeout(toast.h);toast.h=setTimeout(()=>e.style.display="none",2400)}
+function render(){
+  const out=books.filter(b=>b.loan).length;
+  $("#stat").textContent=`共 ${books.length} 本 · 借出 ${out} 本 · 在架 ${books.length-out} 本`;
+  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===tab));
+  const m=$("#main");
+  if(tab==="shelf"){
+    const k=q.trim().toLowerCase();
+    const list=books.filter(b=>!k||[b.title,b.author,b.isbn,b.pub].join(" ").toLowerCase().includes(k));
+    m.innerHTML=`<div class="row"><input id="q" placeholder="搜索书名、作者、ISBN" value="${esc(q)}"><button class="n" onclick="openAdd()">＋ 扫码录书</button></div>`+
+      (list.length?list.map(card).join(""):`<div class="empty">${books.length?"没有匹配的书":"书架还是空的，点右上角扫码录入第一本书吧"}</div>`);
+    const i=$("#q");i.oninput=()=>{q=i.value;const p=i.selectionStart;render();const n=$("#q");n.focus();n.setSelectionRange(p,p)};
+  }else if(tab==="loans"){
+    const l=books.filter(b=>b.loan).sort((a,b)=>(a.loan.due||"9").localeCompare(b.loan.due||"9"));
+    m.innerHTML=l.length?l.map(card).join(""):`<div class="empty">目前没有借出的书</div>`;
+  }else{
+    m.innerHTML=`<div class="card" style="display:block"><div class="t">备份与恢复</div><p class="m">数据保存在本机。换手机或卸载 App 前，请先导出备份并保存好。</p>
+    <div class="row"><button onclick="exportData()">导出（复制到剪贴板）</button><button class="g" onclick="$('#imp').style.display='block'">导入备份</button></div>
+    <div id="imp" style="display:none;margin-top:10px"><label>备份内容</label><textarea id="impt" rows="6"></textarea><button onclick="importData()">确认导入（覆盖现有数据）</button></div></div>`;
+  }
+}
+function card(b){
+  const L=b.loan,late=L&&L.due&&L.due<today();
+  return `<div class="card">${b.cover?`<img src="${esc(b.cover)}" alt="" loading="lazy">`:""}<div class="cb"><div class="t">${esc(b.title)}</div>
+  <div class="m">${esc(b.author||"作者未填")}${b.pub?" · "+esc(b.pub):""}${b.isbn?" · "+esc(b.isbn):""}</div>
+  ${L?`<span class="tag out">${late?"已逾期 · ":""}借给 ${esc(L.who)}｜${esc(L.date)}${L.due?" → 应还 "+esc(L.due):""}</span>`:`<span class="tag in">在架</span>`}
+  ${b.note?`<div class="m">${esc(b.note)}</div>`:""}
+  <div class="row" style="margin-top:8px">${L?`<button onclick="ret('${b.id}')">已归还</button>`:`<button onclick="openLend('${b.id}')">借出</button>`}
+  <button class="g" onclick="openEdit('${b.id}')">编辑</button></div>
+  ${b.hist&&b.hist.length?`<div class="m" style="margin-top:6px">借阅记录：${b.hist.slice(-3).map(h=>esc(h.who)+"（"+esc(h.date)+"）").join("、")}</div>`:""}</div></div>`;
+}
+function sheet(h){$("#sheet").innerHTML=h;$("#ov").classList.add("on")}
+async function closeSheet(){$("#ov").classList.remove("on");await stopScan()}
+$("#ov").onclick=e=>{if(e.target.id==="ov")closeSheet()};
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
+
+function form(b){
+  return `<label>ISBN</label><input id="f_isbn" inputmode="numeric" value="${esc(b.isbn)}" placeholder="13 位，978 开头">
+  <div class="row"><button class="g" onclick="lookup()">自动查询书籍信息</button></div><div class="m" id="lk" style="margin:6px 0 10px"></div>
+  <label>书名 *</label><input id="f_title" value="${esc(b.title)}"><label>作者</label><input id="f_author" value="${esc(b.author)}">
+  <label>出版社</label><input id="f_pub" value="${esc(b.pub)}"><label>备注（位置、购买时间等）</label><input id="f_note" value="${esc(b.note)}">`;
+}
+function openAdd(){
+  cover="";
+  sheet(`<div class="t" style="font-size:18px;margin-bottom:8px">录入新书</div>
+  <div id="reader"></div><div class="row"><button id="sb" onclick="startScan()">📷 打开摄像头扫码</button></div>
+  <div class="m" style="margin:6px 0 12px">对准书背面的条形码（978 开头）。也可手动输入 ISBN。</div>
+  ${form({isbn:"",title:"",author:"",pub:"",note:""})}
+  <div class="row"><button onclick="saveBook()">保存</button><button class="g" onclick="closeSheet()">取消</button></div>`);
+}
+function openEdit(id){
+  const b=books.find(x=>x.id===id);cover=b.cover||"";
+  sheet(`<div class="t" style="font-size:18px;margin-bottom:8px">编辑书籍</div>${form(b)}
+  <div class="row"><button onclick="saveBook('${id}')">保存</button><button class="g" onclick="closeSheet()">取消</button>
+  <button class="d n" onclick="delBook('${id}',this)">删除</button></div>`);
+}
+function saveBook(id){
+  const v=k=>$("#f_"+k).value.trim();
+  if(!v("title"))return toast("请填写书名");
+  const isbn=v("isbn").replace(/[-\s]/g,"");
+  if(isbn&&!id&&books.some(b=>b.isbn===isbn))return toast("这本书已经在书架上了");
+  const d={isbn,title:v("title"),author:v("author"),pub:v("pub"),note:v("note"),cover};
+  if(id)Object.assign(books.find(b=>b.id===id),d);else books.unshift({id:uid(),...d,loan:null,hist:[],added:today()});
+  save();closeSheet();render();toast("已保存");
+}
+function delBook(id,el){
+  if(confirmId!==id){confirmId=id;el.textContent="再点确认";return}
+  books=books.filter(b=>b.id!==id);confirmId=null;save();closeSheet();render();
+}
+async function startScan(){
+  if(!window.Html5Qrcode)return toast("扫码组件未加载，请手动输入");
+  try{
+    scanner=new Html5Qrcode("reader");
+    await scanner.start({facingMode:"environment"},{fps:10,qrbox:{width:280,height:120},formatsToSupport:[Html5QrcodeSupportedFormats.EAN_13]},
+      txt=>{if(!/^97[89]\d{10}$/.test(txt))return;
+        $("#f_isbn").value=txt;stopScan();
+        if(books.some(b=>b.isbn===txt))toast("提示：书架里已有这本书");else{toast("识别成功："+txt);lookup()}},()=>{});
+    $("#sb").textContent="扫描中…请对准条形码";
+  }catch(e){scanner=null;toast("无法打开摄像头，请检查权限或手动输入")}
+}
+async function stopScan(){
+  if(scanner){try{await scanner.stop();scanner.clear()}catch(e){}scanner=null}
+  const s=$("#sb");if(s)s.textContent="📷 重新扫码";
+}
+async function getJSON(u){const c=new AbortController();setTimeout(()=>c.abort(),8000);return (await fetch(u,{signal:c.signal})).json()}
+async function lookup(){
+  const isbn=$("#f_isbn").value.replace(/[-\s]/g,""),lk=$("#lk");
+  if(!/^\d{13}$/.test(isbn)){lk.textContent="请先输入 13 位 ISBN";return}
+  lk.textContent="查询中…";let r=null;
+  try{const j=await getJSON("https://www.googleapis.com/books/v1/volumes?q=isbn:"+isbn);
+    const v=j.items&&j.items[0]&&j.items[0].volumeInfo;
+    if(v)r={title:[v.title,v.subtitle].filter(Boolean).join("："),author:(v.authors||[]).join("、"),pub:v.publisher||"",cover:((v.imageLinks||{}).thumbnail||"").replace("http:","https:")}}catch(e){}
+  if(!r)try{const j=await getJSON(`https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`);
+    const v=j["ISBN:"+isbn];
+    if(v)r={title:v.title,author:(v.authors||[]).map(a=>a.name).join("、"),pub:(v.publishers||[]).map(a=>a.name).join("、"),cover:(v.cover||{}).medium||""}}catch(e){}
+  if(r&&r.title){$("#f_title").value=r.title;$("#f_author").value=r.author;$("#f_pub").value=r.pub;cover=r.cover||"";lk.textContent="已自动填入，请核对"}
+  else lk.textContent="没查到这本书（或网络不通），请手动填写"
+}
+function openLend(id){
+  const b=books.find(x=>x.id===id),d=new Date();d.setDate(d.getDate()+30);
+  sheet(`<div class="t" style="font-size:18px;margin-bottom:8px">借出《${esc(b.title)}》</div>
+  <label>借给谁 *</label><input id="l_who" placeholder="姓名或昵称"><label>借出日期</label><input id="l_date" type="date" value="${today()}">
+  <label>约定归还日期（可清空）</label><input id="l_due" type="date" value="${new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)}">
+  <div class="row"><button onclick="lend('${id}')">确认借出</button><button class="g" onclick="closeSheet()">取消</button></div>`);
+}
+function lend(id){
+  const who=$("#l_who").value.trim();if(!who)return toast("请填写借阅人");
+  books.find(b=>b.id===id).loan={who,date:$("#l_date").value||today(),due:$("#l_due").value};
+  save();closeSheet();render();toast("已登记借出");
+}
+function ret(id){
+  const b=books.find(x=>x.id===id);b.hist=b.hist||[];b.hist.push({who:b.loan.who,date:b.loan.date,ret:today()});b.loan=null;
+  save();render();toast("已归还入架");
+}
+async function exportData(){
+  const data=JSON.stringify(books);
+  $("#imp").style.display="block";$("#impt").value=data;
+  try{await navigator.clipboard.writeText(data);toast("已复制，请粘贴到备忘录或发给自己保存")}catch(e){$("#impt").select();toast("请手动复制文本框内容")}
+}
+function importData(){
+  try{const a=JSON.parse($("#impt").value);if(!Array.isArray(a))throw 0;books=a;save();tab="shelf";render();toast("导入成功")}
+  catch(e){toast("备份内容格式不对")}
+}
+if("serviceWorker" in navigator&&location.protocol==="https:"&&location.hostname!=="localhost")navigator.serviceWorker.register("sw.js").catch(()=>{});
+render();
+</script>
+</body>
+</html>
