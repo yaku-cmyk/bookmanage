@@ -110,10 +110,10 @@ function openEdit(id){
 }
 function saveBook(id){
   const v=k=>$("#f_"+k).value.trim();
-  if(!v("title"))return toast("请填写书名");
   const isbn=v("isbn").replace(/[-\s]/g,"");
+  if(!v("title")&&!isbn)return toast("请扫码或输入 ISBN");
   if(isbn&&!id&&books.some(b=>b.isbn===isbn))return toast("这本书已经在书架上了");
-  const d={isbn,title:v("title"),author:v("author"),pub:v("pub"),note:v("note"),cover};
+  const d={isbn,title:v("title")||"待补全 · "+isbn,author:v("author"),pub:v("pub"),note:v("note"),cover};
   if(id)Object.assign(books.find(b=>b.id===id),d);else books.unshift({id:uid(),...d,loan:null,hist:[],added:today()});
   save();closeSheet();render();toast("已保存");
 }
@@ -137,18 +137,28 @@ async function stopScan(){
   const s=$("#sb");if(s)s.textContent="📷 重新扫码";
 }
 async function getJSON(u){const c=new AbortController();setTimeout(()=>c.abort(),8000);return (await fetch(u,{signal:c.signal})).json()}
+const hasCJK=t=>/[\u3400-\u9fff]/.test(t||"");
+async function gb(u){const j=await getJSON(u);const v=j.items&&j.items[0]&&j.items[0].volumeInfo;
+  return v?{title:[v.title,v.subtitle].filter(Boolean).join("："),author:(v.authors||[]).join("、"),pub:v.publisher||"",cover:((v.imageLinks||{}).thumbnail||"").replace("http:","https:")}:null}
+function toIsbn10(i){if(!/^978\d{10}$/.test(i))return"";const d=i.slice(3,12);let t=0;for(let k=0;k<9;k++)t+=(+d[k])*(10-k);const c=(11-t%11)%11;return d+(c===10?"X":c)}
 async function lookup(){
   const isbn=$("#f_isbn").value.replace(/[-\s]/g,""),lk=$("#lk");
   if(!/^\d{13}$/.test(isbn)){lk.textContent="请先输入 13 位 ISBN";return}
-  lk.textContent="查询中…";let r=null;
-  try{const j=await getJSON("https://www.googleapis.com/books/v1/volumes?q=isbn:"+isbn);
-    const v=j.items&&j.items[0]&&j.items[0].volumeInfo;
-    if(v)r={title:[v.title,v.subtitle].filter(Boolean).join("："),author:(v.authors||[]).join("、"),pub:v.publisher||"",cover:((v.imageLinks||{}).thumbnail||"").replace("http:","https:")}}catch(e){}
-  if(!r)try{const j=await getJSON(`https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`);
-    const v=j["ISBN:"+isbn];
-    if(v)r={title:v.title,author:(v.authors||[]).map(a=>a.name).join("、"),pub:(v.publishers||[]).map(a=>a.name).join("、"),cover:(v.cover||{}).medium||""}}catch(e){}
-  if(r&&r.title){$("#f_title").value=r.title;$("#f_author").value=r.author;$("#f_pub").value=r.pub;cover=r.cover||"";lk.textContent="已自动填入，请核对"}
-  else lk.textContent="没查到这本书（或网络不通），请手动填写"
+  lk.textContent="查询中…";
+  const zh=/^(9787|978957|978986|978962|978988|978626)/.test(isbn);
+  const G="https://www.googleapis.com/books/v1/volumes?q=isbn:"+isbn;
+  const src=[];
+  const i10=toIsbn10(isbn);
+  if(zh)src.push(()=>gb(G+"&langRestrict=zh"));
+  src.push(()=>gb(G));
+  if(i10)src.push(()=>gb("https://www.googleapis.com/books/v1/volumes?q=isbn:"+i10));
+  src.push(()=>gb("https://www.googleapis.com/books/v1/volumes?q="+isbn));
+  src.push(async()=>{const j=await getJSON(`https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`);const v=j["ISBN:"+isbn];
+    return v?{title:v.title,author:(v.authors||[]).map(a=>a.name).join("、"),pub:(v.publishers||[]).map(a=>a.name).join("、"),cover:(v.cover||{}).medium||""}:null});
+  let r=null,pinyin=false;
+  for(const f of src){try{const v=await f();if(v&&v.title){if(zh&&!hasCJK(v.title)){pinyin=true;continue}r=v;break}}catch(e){}}
+  if(r){$("#f_title").value=r.title;$("#f_author").value=r.author;$("#f_pub").value=r.pub;cover=r.cover||"";lk.textContent="已自动填入，请核对"}
+  else lk.textContent=pinyin?"数据库里这本书只有拼音信息，已忽略。可直接点保存，先记下 ISBN，稍后再补书名":"没查到这本书（或网络不通）。可直接点保存，先记下 ISBN，稍后再补书名"
 }
 function openLend(id){
   const b=books.find(x=>x.id===id),d=new Date();d.setDate(d.getDate()+30);
